@@ -1,4 +1,5 @@
 import ast
+import builtins
 import json
 import sys
 import faulthandler
@@ -189,10 +190,19 @@ def get_function(compiled_sol, fn_name: str):  # type: ignore
         return
 
 
-def compile_code(code: str, timeout: int):
+def compile_code(code: str, timeout: int, *, entry_point: str | None = None):
     signal.alarm(timeout)
     try:
         tmp_sol = ModuleType("tmp_sol", "")
+        if entry_point is not None:
+            namespace = tmp_sol.__dict__
+            exec(import_string, namespace)
+            if entry_point in namespace:
+                # Keep the helper usable inside the solution, but require the
+                # submission to bind the entry point on the module itself.
+                helpers = vars(builtins).copy()
+                helpers[entry_point] = namespace.pop(entry_point)
+                namespace["__builtins__"] = helpers
         exec(code, tmp_sol.__dict__)
         if "class Solution" in code:
             # leetcode wraps solutions in `Solution`
@@ -229,10 +239,7 @@ def get_stripped_lines(val: str):
 def grade_call_based(
     code: str, all_inputs: list, all_outputs: list, fn_name: str, timeout: int
 ):
-    # call-based clean up logic
-    # need to wrap in try-catch logic after to catch the correct errors, but for now this is fine.
-    code = import_string + "\n\n" + code
-    compiled_sol = compile_code(code, timeout)
+    compiled_sol = compile_code(code, timeout, entry_point=fn_name)
 
     if compiled_sol is None:
         return
@@ -240,7 +247,7 @@ def grade_call_based(
     method = get_function(compiled_sol, fn_name)
 
     if method is None:
-        return
+        raise ValueError(f"Missing entry point: {fn_name}")
 
     all_inputs = [
         [json.loads(line) for line in inputs.split("\n")] for inputs in all_inputs
